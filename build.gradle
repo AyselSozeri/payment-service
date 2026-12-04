@@ -33,6 +33,11 @@ dependencies {
     testImplementation 'org.testcontainers:testcontainers-kafka'
     // Asenkron işlemi (Kafka'dan gelen olay) "belli süreye kadar bekleyerek" kontrol etmek için
     testImplementation 'org.awaitility:awaitility'
+    // Flyway: veritabani semasini versiyonlu SQL dosyalariyla yonetir
+    implementation 'org.springframework.boot:spring-boot-starter-flyway'
+    // PostgreSQL icin Flyway destegi (Flyway 10 ve sonrasinda ayri paket gerekiyor)
+    implementation 'org.flywaydb:flyway-database-postgresql'
+
 }
 
 tasks.named('test') {
