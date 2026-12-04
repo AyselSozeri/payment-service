@@ -3,9 +3,9 @@
 [![CI](https://github.com/AyselSozeri/payment-service/actions/workflows/ci.yml/badge.svg)](https://github.com/AyselSozeri/payment-service/actions/workflows/ci.yml)
 
 A small, production-style payment service built with **Java 21** and **Spring Boot**.
-It accepts payments through a REST API, guarantees **idempotent** creation, publishes a
-`PaymentCreated` event to **Apache Kafka**, and processes that event with an **idempotent consumer**
-(with retry and a dead-letter topic).
+It accepts payments through a REST API, guarantees **idempotent** creation, reliably publishes a
+`PaymentCreated` event to **Apache Kafka** using the **transactional outbox pattern**, and processes that event with an
+**idempotent consumer** (with retry and a dead-letter topic).
 
 ## Tech stack
 
@@ -23,18 +23,24 @@ It accepts payments through a REST API, guarantees **idempotent** creation, publ
 Client
   |  POST /payments  (Idempotency-Key header)
   v
-PaymentController  ->  PaymentService  ->  PaymentRepository  ->  PostgreSQL
+PaymentController  ->  PaymentService
                             |
-                            | publish PaymentCreated
+                            | ONE database transaction:
+                            |   1. insert into payments
+                            |   2. insert into outbox_events (the PaymentCreated event as JSON)
                             v
-                      Kafka topic: payment-created
+                        PostgreSQL
+                            ^
+                            | polls unpublished rows every second
                             |
-                            v
-                   PaymentEventConsumer  ->  PaymentService.completePaymentOnce
-                            |
-                            | after retries are exhausted
-                            v
-                   Kafka topic: payment-created-dlt (dead-letter)
+                      OutboxPublisher  ->  Kafka topic: payment-created
+                                                  |
+                                                  v
+                                 PaymentEventConsumer  ->  PaymentService.completePaymentOnce
+                                                  |
+                                                  | after retries are exhausted
+                                                  v
+                                 Kafka topic: payment-created-dlt (dead-letter)
 ```
 
 A payment is created with status `CREATED`. The consumer picks up the event, simulates processing
@@ -90,6 +96,13 @@ arrive at the same time, the unique constraint lets only one insert win; the los
 `DataIntegrityViolationException`, reads the winner's row and replays it. This is covered by a concurrent
 integration test.
 
+**Transactional outbox.** Saving a payment and publishing a Kafka event are two writes to two different systems, so
+one of them could succeed while the other fails (the "dual write" problem). Instead, the service writes the payment and
+the event into the `outbox_events` table in a single database transaction. A scheduled `OutboxPublisher` reads
+unpublished rows, sends them to Kafka, waits for the broker's acknowledgement and only then marks the row as published.
+If Kafka is down, rows simply wait and are sent once it is back, so no event is lost. The publisher may send an event
+twice (for example if the app crashes right after Kafka accepts it), which is safe because the consumer is idempotent.
+
 **Idempotent consumer.** Kafka delivers messages at least once, so an event can arrive twice. Every event has an
 `eventId`. The consumer checks the `processed_events` table; a known event is skipped. Completing the payment and
 recording the event happen in one database transaction.
@@ -98,8 +111,9 @@ recording the event happen in one database transaction.
 written to `payment-created-dlt` instead of being lost.
 
 **Database migrations.** The schema is managed by Flyway. Versioned SQL files live in
-`src/main/resources/db/migration` (`V1__create_tables.sql`, ...) and run automatically at startup. Hibernate is set to
-`ddl-auto=validate`, so it only checks that the tables match the entities and never changes the schema itself.
+`src/main/resources/db/migration` (`V1__create_tables.sql`, `V2__create_outbox.sql`, ...) and run automatically at
+startup. Hibernate is set to `ddl-auto=validate`, so it only checks that the tables match the entities and never
+changes the schema itself.
 
 **Money.** Amounts use `BigDecimal` (`numeric(19,2)`), never floating point. Amounts are compared with `compareTo`.
 
@@ -109,10 +123,10 @@ written to `payment-created-dlt` instead of being lost.
 ./gradlew test        # Windows: .\gradlew test
 ```
 
-- Unit tests (Mockito): idempotency rules and idempotent consumer logic in `PaymentService`
+- Unit tests (Mockito): idempotency rules, outbox writing and idempotent consumer logic in `PaymentService`
 - Web layer tests (`@WebMvcTest` + MockMvc): status codes, validation, error responses
 - Integration tests (Testcontainers): real PostgreSQL and Kafka, Flyway migrations on an empty database,
-  asynchronous completion through Kafka, duplicate requests and 10 concurrent requests with the same key
+  asynchronous completion through outbox and Kafka, duplicate requests and 10 concurrent requests with the same key
 
 Integration tests need Docker running.
 
@@ -123,9 +137,9 @@ src/main/java/com/aysel/paymentservice
   controller/   REST endpoints
   service/      business logic
   repository/   Spring Data JPA repositories
-  entity/       JPA entities (Payment, ProcessedEvent, PaymentStatus)
+  entity/       JPA entities (Payment, ProcessedEvent, OutboxEvent, PaymentStatus)
   dto/          request / response objects
-  event/        Kafka event, producer and consumer
+  event/        Kafka event, outbox publisher and consumer
   config/       Kafka topics and consumer error handling
   exception/    custom exceptions and global error handler
 src/main/resources/db/migration
@@ -134,8 +148,8 @@ src/main/resources/db/migration
 
 ## Known limitations
 
-- **Dual write.** The payment is saved to the database and the event is published to Kafka as two separate steps.
-  If Kafka is down right after the commit, the event is lost and the payment stays `CREATED`.
-  The standard fix is the **transactional outbox pattern**, which is not implemented here.
+- Outbox rows are never deleted after they are published; a real system would clean them up periodically.
+- The outbox publisher polls the database. With several application instances, more than one may pick up the same row
+  and publish it twice (the idempotent consumer makes this harmless; row locking would avoid it).
 - Payment processing in the consumer is simulated.
 - No authentication, single Kafka broker, single partition.
