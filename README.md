@@ -11,6 +11,7 @@ It accepts payments through a REST API, guarantees **idempotent** creation, publ
 
 - Java 21, Spring Boot 4.1, Gradle
 - Spring Data JPA / Hibernate, PostgreSQL 17
+- Flyway (versioned database migrations)
 - Apache Kafka 4.1 (KRaft mode), Spring for Apache Kafka
 - springdoc-openapi (Swagger UI)
 - JUnit 5, Mockito, Testcontainers, Awaitility
@@ -96,6 +97,10 @@ recording the event happen in one database transaction.
 **Retry and dead-letter topic.** A failing event is retried 3 more times, 1 second apart. If it still fails it is
 written to `payment-created-dlt` instead of being lost.
 
+**Database migrations.** The schema is managed by Flyway. Versioned SQL files live in
+`src/main/resources/db/migration` (`V1__create_tables.sql`, ...) and run automatically at startup. Hibernate is set to
+`ddl-auto=validate`, so it only checks that the tables match the entities and never changes the schema itself.
+
 **Money.** Amounts use `BigDecimal` (`numeric(19,2)`), never floating point. Amounts are compared with `compareTo`.
 
 ## Tests
@@ -106,8 +111,8 @@ written to `payment-created-dlt` instead of being lost.
 
 - Unit tests (Mockito): idempotency rules and idempotent consumer logic in `PaymentService`
 - Web layer tests (`@WebMvcTest` + MockMvc): status codes, validation, error responses
-- Integration tests (Testcontainers): real PostgreSQL and Kafka, asynchronous completion through Kafka,
-  duplicate requests and 10 concurrent requests with the same key
+- Integration tests (Testcontainers): real PostgreSQL and Kafka, Flyway migrations on an empty database,
+  asynchronous completion through Kafka, duplicate requests and 10 concurrent requests with the same key
 
 Integration tests need Docker running.
 
@@ -123,6 +128,8 @@ src/main/java/com/aysel/paymentservice
   event/        Kafka event, producer and consumer
   config/       Kafka topics and consumer error handling
   exception/    custom exceptions and global error handler
+src/main/resources/db/migration
+                Flyway SQL migrations
 ```
 
 ## Known limitations
@@ -130,6 +137,5 @@ src/main/java/com/aysel/paymentservice
 - **Dual write.** The payment is saved to the database and the event is published to Kafka as two separate steps.
   If Kafka is down right after the commit, the event is lost and the payment stays `CREATED`.
   The standard fix is the **transactional outbox pattern**, which is not implemented here.
-- Schema is generated with `ddl-auto=update`; a real project should use Flyway or Liquibase migrations.
 - Payment processing in the consumer is simulated.
 - No authentication, single Kafka broker, single partition.
