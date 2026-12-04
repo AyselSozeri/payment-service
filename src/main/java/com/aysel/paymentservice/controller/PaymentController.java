@@ -3,6 +3,7 @@ package com.aysel.paymentservice.controller;
 import com.aysel.paymentservice.dto.PaymentRequest;
 import com.aysel.paymentservice.dto.PaymentResponse;
 import com.aysel.paymentservice.entity.Payment;
+import com.aysel.paymentservice.exception.PaymentNotFoundException;
 import com.aysel.paymentservice.service.CreatePaymentResult;
 import com.aysel.paymentservice.service.PaymentService;
 import jakarta.validation.Valid;
@@ -16,42 +17,37 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Optional;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/payments")  // Bu sınıftaki tüm adresler /payments ile başlar
+@RequestMapping("/payments")
 public class PaymentController {
 
     private final PaymentService paymentService;
 
-    // Spring, PaymentService'i buraya kendisi verir (dependency injection)
     public PaymentController(PaymentService paymentService) {
         this.paymentService = paymentService;
     }
 
-    // POST /payments -> yeni ödeme oluşturur (aynı anahtar gelirse eskisini döndürür)
     @PostMapping
     public ResponseEntity<PaymentResponse> createPayment(
-            @RequestHeader("Idempotency-Key") String idempotencyKey,  // header'dan okunur
-            @Valid @RequestBody PaymentRequest request) {             // @Valid: PaymentRequest'teki kuralları kontrol et
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody PaymentRequest request) {
 
-        CreatePaymentResult result = paymentService.createPayment(idempotencyKey, request.amount(), request.currency());
+        CreatePaymentResult result =
+                paymentService.createPayment(idempotencyKey, request.amount(), request.currency());
 
-        // Yeni oluştuysa 201 Created, daha önce varsa 200 OK
+        // Yeni ödeme: 201 Created, daha önce oluşmuş ödeme (tekrar istek): 200 OK
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
-
         return ResponseEntity.status(status).body(PaymentResponse.from(result.payment()));
     }
 
-    // GET /payments/{id} -> id ile ödeme getirir
     @GetMapping("/{id}")
-    public ResponseEntity<PaymentResponse> getPayment(@PathVariable UUID id) {  // adresteki {id} buraya gelir
-        Optional<Payment> payment = paymentService.getPayment(id);
+    public ResponseEntity<PaymentResponse> getPayment(@PathVariable UUID id) {
+        // Ödeme yoksa PaymentNotFoundException fırlatılır, GlobalExceptionHandler 404 JSON'a çevirir
+        Payment payment = paymentService.getPayment(id)
+                .orElseThrow(() -> new PaymentNotFoundException(id));
 
-        if (payment.isPresent()) {
-            return ResponseEntity.ok(PaymentResponse.from(payment.get()));  // 200 OK
-        }
-        return ResponseEntity.notFound().build();  // 404 Not Found
+        return ResponseEntity.ok(PaymentResponse.from(payment));
     }
 }

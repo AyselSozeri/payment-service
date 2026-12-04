@@ -103,6 +103,7 @@ class PaymentControllerTest {
         when(paymentService.getPayment(id)).thenReturn(Optional.empty());
 
         mockMvc.perform(get("/payments/" + id))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Payment not found"));
     }
 }

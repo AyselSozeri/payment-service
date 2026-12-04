@@ -36,6 +36,12 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.CONFLICT, "Idempotency conflict", List.of(ex.getMessage()));
     }
 
+    // Olmayan bir ödeme sorulunca 404 Not Found dön (diğer hatalarla aynı JSON biçiminde)
+    @ExceptionHandler(PaymentNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handlePaymentNotFound(PaymentNotFoundException ex) {
+        return buildResponse(HttpStatus.NOT_FOUND, "Payment not found", List.of(ex.getMessage()));
+    }
+
     // Standart cevabı oluşturan yardımcı metot
     private ResponseEntity<ErrorResponse> buildResponse(HttpStatus status, String message, List<String> details) {
         ErrorResponse body = new ErrorResponse(Instant.now(), status.value(), message, details);
