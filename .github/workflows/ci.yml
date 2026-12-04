@@ -1,0 +1,37 @@
+# Her push ve pull request'te testleri otomatik çalıştırır.
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    # GitHub'ın Linux sunucusu (Docker hazır gelir, Testcontainers çalışır)
+    runs-on: ubuntu-latest
+
+    steps:
+      # Depodaki kodu sunucuya indir
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # Java 21 kur
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Gradle'ı kur (bağımlılıkları önbelleğe alır, sonraki çalışmalar hızlanır)
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Windows'ta oluşturulan gradlew dosyası Linux'ta çalıştırılabilir olarak işaretli olmayabilir
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      # Tüm testleri çalıştır (birim, controller, entegrasyon)
+      - name: Run tests
+        run: ./gradlew test
