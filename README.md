@@ -1,5 +1,7 @@
 # Payment Service API
 
+[![CI](https://github.com/AyselSozeri/payment-service/actions/workflows/ci.yml/badge.svg)](https://github.com/AyselSozeri/payment-service/actions/workflows/ci.yml)
+
 A small, production-style payment service built with **Java 21** and **Spring Boot**.
 It accepts payments through a REST API, guarantees **idempotent** creation, publishes a
 `PaymentCreated` event to **Apache Kafka**, and processes that event with an **idempotent consumer**
