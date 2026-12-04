@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:17            # Hangi imajdan container oluşturulacak (PostgreSQL 17)
+    container_name: payment-postgres
+    environment:
+      POSTGRES_DB: paymentdb      # Açılışta otomatik oluşturulacak veritabanı adı
+      POSTGRES_USER: payment      # Kullanıcı adı
+      POSTGRES_PASSWORD: payment  # Şifre (sadece geliştirme ortamı için)
+    ports:
+      - "5433:5432"               # bilgisayarın portu : container içindeki port
+    volumes:
+      - postgres_data:/var/lib/postgresql/data   # Veriler container silinse bile kaybolmasın
+
+  kafka:
+    image: apache/kafka:4.1.0
+    container_name: payment-kafka
+    ports:
+      - "9092:9092"                  # Bilgisayarından Kafka'ya ulaşacağın kapı
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller           # Tek Kafka hem broker hem yönetici (controller) rolünde
+      KAFKA_LISTENERS: CONTROLLER://localhost:9091,HOST://0.0.0.0:9092,DOCKER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,DOCKER://kafka:9093   # İstemcilere "bana şu adresten bağlan" dediği adresler
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,DOCKER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9091
+      KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+      # Tek Kafka olduğu için kopya sayısı 1 olmak zorunda
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+  app:
+    build: .                      # Bu klasördeki Dockerfile'dan imajı derle
+    container_name: payment-app
+    ports:
+      - "8080:8080"               # bilgisayarın portu : container içindeki port
+    environment:
+      # Container içinde "localhost" kendisi demek; diğer container'lara servis adıyla ulaşılır
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/paymentdb
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9093
+    depends_on:
+      - postgres
+      - kafka
+    restart: on-failure           # PostgreSQL hazır olmadan açılıp kapanırsa Docker yeniden başlatsın
+
+volumes:
+  postgres_data:                  # Docker'ın yönettiği kalıcı depolama alanı
